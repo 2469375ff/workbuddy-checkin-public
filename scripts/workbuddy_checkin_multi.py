@@ -18,6 +18,7 @@ import workbuddy_checkin as checkin
 
 
 ACCOUNT_COUNT = 2
+ALLOWED_DOMAINS = frozenset({"www.codebuddy.cn", "www.workbuddy.cn"})
 BASE_ENV_NAMES = (
     "WB_REFRESH_TOKEN",
     "WB_ACCESS_TOKEN",
@@ -110,7 +111,7 @@ def run_account(index, check_only=False, runner=None, environ=None):
             "action": "failed",
             "code": "credentials_missing",
         }
-    if domain and domain != "www.codebuddy.cn":
+    if domain and domain not in ALLOWED_DOMAINS:
         return {
             "account": index,
             "status": "error",

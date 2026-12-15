@@ -73,6 +73,21 @@ class MultiAccountTests(unittest.TestCase):
         self.assertEqual(result["status"], "error")
         self.assertEqual(calls, [])
 
+    def test_workbuddy_domain_is_supported(self):
+        env = {
+            "WB_ACCOUNT_1_REFRESH_TOKEN": "synthetic-token-one",
+            "WB_ACCOUNT_1_DOMAIN": "www.workbuddy.cn",
+            "WB_ACCOUNT_2_REFRESH_TOKEN": "synthetic-token-two",
+            "WB_ACCOUNT_2_DOMAIN": "www.workbuddy.cn",
+        }
+
+        def fake_runner(check_only):
+            return {"status": "ok", "action": "clicked"}
+
+        with patch.dict(os.environ, env, clear=True):
+            result = multi.run_all(runner=fake_runner)
+        self.assertEqual(result["status"], "ok")
+
     def test_multi_summary_is_allow_listed(self):
         output = build_summary({
             "status": "ok",
@@ -89,8 +104,8 @@ class MultiAccountTests(unittest.TestCase):
     def test_exported_account_secrets_are_validated_without_output(self):
         document = {
             "accounts": [
-                {"refresh_token": "synthetic-refresh-one", "domain": "www.codebuddy.cn"},
-                {"refresh_token": "synthetic-refresh-two", "domain": "www.codebuddy.cn"},
+                {"refresh_token": "synthetic-refresh-one", "domain": "www.workbuddy.cn"},
+                {"refresh_token": "synthetic-refresh-two", "domain": "www.workbuddy.cn"},
             ]
         }
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".json", delete=False) as stream:
@@ -105,6 +120,7 @@ class MultiAccountTests(unittest.TestCase):
             "WB_ACCOUNT_2_REFRESH_TOKEN", "WB_ACCOUNT_2_DOMAIN",
         })
         self.assertEqual(secrets["WB_ACCOUNT_2_REFRESH_TOKEN"], "synthetic-refresh-two")
+        self.assertEqual(secrets["WB_ACCOUNT_2_DOMAIN"], "www.workbuddy.cn")
 
     def test_export_rejects_encrypted_or_non_domestic_tokens(self):
         encrypted = [{"refresh_token": {"$wbEncrypted": 1, "envelope": "opaque"}}] * 2

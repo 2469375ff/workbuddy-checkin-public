@@ -4,7 +4,7 @@
 
 The export file is read locally and never copied into the repository or printed.
 Secrets are sent to `gh secret set` over stdin. Only domestic WorkBuddy's
-`www.codebuddy.cn` check-in endpoint is accepted by this project.
+`www.codebuddy.cn` / `www.workbuddy.cn` check-in endpoints are accepted.
 """
 
 import argparse
@@ -16,6 +16,7 @@ import sys
 
 
 DEFAULT_DOMAIN = "www.codebuddy.cn"
+ALLOWED_DOMAINS = frozenset({"www.codebuddy.cn", "www.workbuddy.cn"})
 
 
 def _records(document):
@@ -63,8 +64,8 @@ def secrets_from_document(document):
         raw_domain = record.get("domain")
         if raw_domain in (None, ""):
             domain = DEFAULT_DOMAIN
-        elif isinstance(raw_domain, str) and raw_domain.strip() == DEFAULT_DOMAIN:
-            domain = DEFAULT_DOMAIN
+        elif isinstance(raw_domain, str) and raw_domain.strip() in ALLOWED_DOMAINS:
+            domain = raw_domain.strip()
         else:
             # Never send a credential to an arbitrary host from an imported file.
             raise ValueError("账号%d不是国内版默认域名；本自动签到脚本仅支持国内版" % number)
