@@ -4,15 +4,14 @@ name: WorkBuddy 每日自动签到
 #  WorkBuddy「Buddy 加油站」每日签到 · GitHub Actions 版
 #  原理：从仓库 Secrets 读取凭据，直接调用官方签到接口
 #       （接口直签，无需 GUI，无需本机常驻）
-#  凭据（长效令牌优先，适配客户端 5.6.2+）：
-#    WB_REFRESH_TOKEN — 长效令牌，每次运行先向插件网关换取接口令牌（推荐）
-#    WB_ACCESS_TOKEN  — 短效接口令牌直通（兼容 5.5.x 及更早 / 未加密登录态）
-#  两者都配时脚本会优先使用 WB_REFRESH_TOKEN。
+#  两个账号各用一个长效令牌 Secret：
+#    WB_ACCOUNT_1_REFRESH_TOKEN / WB_ACCOUNT_2_REFRESH_TOKEN
+#  凭据只在签到步骤注入，绝不写入仓库文件或日志。
 # ─────────────────────────────────────────────────────────────
 
 on:
   schedule:
-    # GitHub Actions 使用 UTC 时间；北京时间 09:00 = UTC 01:00
+    # GitHub Actions 使用 UTC 时间；北京时间 08:00 = UTC 00:00
     # ⚠️ 定时任务在整点前后可能有数分钟~数十分钟延迟，属 GitHub 正常现象
     - cron: '0 0 * * *'
   # 支持在 Actions 页面手动触发（首次配置后建议先手动跑一次验证）
@@ -38,36 +37,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
-    env:
-      # 凭据（脚本自动识别，长效令牌优先）
-      WB_REFRESH_TOKEN: ${{ secrets.WB_REFRESH_TOKEN }}
-      WB_ACCESS_TOKEN: ${{ secrets.WB_ACCESS_TOKEN }}
-      WB_DOMAIN: ${{ secrets.WB_DOMAIN }}
-      # 通知通道（可选，任一为空则跳过该通道）
-      WECOM_WEBHOOK: ${{ secrets.WECOM_WEBHOOK }}
-      PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
-      BARK_URL: ${{ secrets.BARK_URL }}
-      SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
-      # 签到成功是否也推送播报（可选，默认仅失败提醒）
-      SUCCESS_NOTIFY: ${{ secrets.SUCCESS_NOTIFY }}
-
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
 
       - name: 检查凭据是否已配置
         id: guard
+        env:
+          WB_ACCOUNT_1_REFRESH_TOKEN: ${{ secrets.WB_ACCOUNT_1_REFRESH_TOKEN }}
+          WB_ACCOUNT_2_REFRESH_TOKEN: ${{ secrets.WB_ACCOUNT_2_REFRESH_TOKEN }}
         run: |
-          if [ -n "$WB_REFRESH_TOKEN" ]; then
-            echo "✓ 凭据已配置：WB_REFRESH_TOKEN（长效令牌，推荐；内容不外显）"
-          elif [ -n "$WB_ACCESS_TOKEN" ]; then
-            echo "✓ 凭据已配置：WB_ACCESS_TOKEN（短效令牌直通；内容不外显）"
-          else
-            echo "::error::未配置凭据。请在仓库 Settings → Secrets and variables → Actions 添加「WB_REFRESH_TOKEN」（客户端 5.6.2+ 必用，长效令牌）。"
+          missing=0
+          for n in 1 2; do
+            var="WB_ACCOUNT_${n}_REFRESH_TOKEN"
+            if [ -z "${!var}" ]; then
+              echo "::error::缺少 $var。请配置两个账号各自的长效令牌 Secret。"
+              missing=1
+            else
+              echo "✓ 账号 $n 凭据已配置（内容不外显）"
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
             exit 1
           fi
-          # 只输出存在性结论，不输出 token 长度 / 内容 / 片段（长度也是可用于指纹识别的信息）
-          echo "✓ 接口域名：${WB_DOMAIN:-（默认 www.codebuddy.cn）}"
 
       - name: 设置 Python
         uses: actions/setup-python@v5
@@ -76,14 +68,22 @@ jobs:
 
       - name: 生成推送配置（可选）
         # 仅在配置了任一通知通道时生效；未配置则静默跳过
+        env:
+          WECOM_WEBHOOK: ${{ secrets.WECOM_WEBHOOK }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          BARK_URL: ${{ secrets.BARK_URL }}
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+          SUCCESS_NOTIFY: ${{ secrets.SUCCESS_NOTIFY }}
         run: |
           python scripts/gen_notify_config.py "$HOME/.workbuddy/scripts/notify_config.json"
 
-      - name: 环境自检（只读）
-        run: python scripts/workbuddy_checkin.py --diagnose
-
       - name: 执行签到
         id: checkin
+        env:
+          WB_ACCOUNT_1_REFRESH_TOKEN: ${{ secrets.WB_ACCOUNT_1_REFRESH_TOKEN }}
+          WB_ACCOUNT_1_DOMAIN: ${{ secrets.WB_ACCOUNT_1_DOMAIN }}
+          WB_ACCOUNT_2_REFRESH_TOKEN: ${{ secrets.WB_ACCOUNT_2_REFRESH_TOKEN }}
+          WB_ACCOUNT_2_DOMAIN: ${{ secrets.WB_ACCOUNT_2_DOMAIN }}
         # 手动触发且勾选「仅查询」时不执行领取
         run: |
           ARGS=""
@@ -94,7 +94,7 @@ jobs:
           # 管道会吞掉退出码（$? 变成 tee 的），因此这里用 PIPESTATUS 精确取 Python 的退出码，
           # 否则签到失败也会被判为 success，导致失败告警失效。
           set +e
-          python scripts/workbuddy_checkin.py $ARGS | tee result.json
+          python scripts/workbuddy_checkin_multi.py $ARGS | tee result.json
           rc=${PIPESTATUS[0]}
           set -e
           echo "checkin_exit_code=$rc" >> "$GITHUB_OUTPUT"

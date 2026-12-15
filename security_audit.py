@@ -209,7 +209,9 @@ def main():
         for label, cond in [
             ("使用 Secrets 注入凭据",
              any(x in w for x in ("secrets.WB_REFRESH_TOKEN", "secrets.WB_ACCESS_TOKEN",
-                                  "secrets.WORKBUDDY_ACCESS_TOKEN"))),
+                                  "secrets.WORKBUDDY_ACCESS_TOKEN",
+                                  "secrets.WB_ACCOUNT_1_REFRESH_TOKEN",
+                                  "secrets.WB_ACCOUNT_2_REFRESH_TOKEN"))),
             ("无 pull_request_target（防投毒）", "pull_request_target" not in w),
             ("声明最小权限 permissions", "permissions:" in w),
             ("固定 concurrency 防重复", "concurrency:" in w),

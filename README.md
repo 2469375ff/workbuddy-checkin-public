@@ -2,6 +2,10 @@
 
 用 GitHub Actions 定时完成 WorkBuddy「Buddy 加油站」每日签到。**接口直签，无需常驻本机、无需开机、无需 GUI**。
 
+> **双账号部署：**本仓库当前 workflow 已按两个国内版账号配置，凭证通过 `WB_ACCOUNT_1_REFRESH_TOKEN` 与 `WB_ACCOUNT_2_REFRESH_TOKEN` 等独立 Secrets 注入。请按 [双账号部署说明](DUAL_ACCOUNT_SETUP.md) 操作；旧版 `sync_token_to_github.py` 是单账号工具，不要用它覆盖双账号 Secrets。
+>
+> 本 README 后续原有令牌表和手动同步示例记录的是旧版单账号流程；双账号以 `DUAL_ACCOUNT_SETUP.md` 和当前 workflow 为准。
+
 > 安全说明：本仓库的代码（脚本 / workflow）**不含任何凭据**，可放心 Fork 与使用。登录凭据仅保存在你自己的 GitHub Secrets 中，绝不会出现在代码里。
 
 ---
@@ -65,7 +69,7 @@ python scripts/workbuddy_checkin.py --diagnose
 
 ## 功能特性
 
-- **云端定时签到**：每天北京时间 09:00 自动签到，领 100 积分；当日已签到则幂等跳过，不重复领取。
+- **云端定时签到**：每天北京时间 08:00 自动签到，领 100 积分；当日已签到则幂等跳过，不重复领取。
 - **零硬编码凭据**：凭据全部走 GitHub Secrets / 环境变量，代码仓库里找不到任何密钥。
 - **适配 5.6.2+ 加密登录态**：走长效令牌通道，不依赖客户端常驻、也不需要本机解密能力。
 - **多渠道推送**：支持企业微信、PushPlus、Server酱（方糖）、Bark，成功 / 失败均可播报。
@@ -88,9 +92,11 @@ python scripts/workbuddy_checkin.py --diagnose
 
 ```
 .
-├── .github/workflows/checkin.yml      # 工作流：定时 + 手动触发，结果写 Action 摘要
+├── .github/workflows/checkin.yml      # 工作流：双账号定时 + 手动触发
 ├── scripts/
 │   ├── workbuddy_checkin.py           # 签到主脚本（长效令牌 / 短效令牌 / 文件，三通道）
+│   ├── workbuddy_checkin_multi.py     # 双账号隔离签到与脱敏汇总
+│   ├── sync_exported_accounts_to_github.py # 从插件导出文件写入两个 Actions Secrets
 │   ├── gen_notify_config.py           # CI 环境从环境变量生成推送配置
 │   ├── sync_token_to_github.py        # 本机一键把凭据同步到 GitHub Secrets
 │   ├── copy_token_to_clipboard.py     # 复制凭据到剪贴板（手动配置兜底）
@@ -105,6 +111,10 @@ python scripts/workbuddy_checkin.py --diagnose
 ---
 
 ## 快速开始
+
+### 双账号（当前 workflow）
+
+请使用 [双账号部署说明](DUAL_ACCOUNT_SETUP.md)：从 DSH 插件导出恰好两个国内版账号，在本机运行 `sync_exported_accounts_to_github.py`，再于 GitHub Actions 手动检查。真实令牌只经 stdin 写入 Actions Secrets，不进入代码和日志。不要把导出 JSON 提交到仓库。
 
 ### 方式 A：Fork 本仓库（最简单）
 

@@ -54,6 +54,30 @@ def _safe(v):
 
 def build_summary(data):
     lines = []
+    accounts = data.get("accounts")
+    if isinstance(accounts, list):
+        lines.append("## WorkBuddy 双账号签到结果")
+        lines.append("")
+        lines.append("| 账号 | 结果 | 动作 | 本次积分 | 余额 | 接口码 |")
+        lines.append("|---|---|---|---:|---:|---|")
+        for row in accounts:
+            if not isinstance(row, dict):
+                continue
+            account = row.get("account")
+            if account not in (1, 2):
+                continue
+            status = STATUS_LABEL.get(row.get("status"), "未知")
+            action = ACTION_LABEL.get(row.get("action"), "未知")
+            points = _safe(row.get("points", "-"))
+            balance = _safe(row.get("balance", "-"))
+            code = _safe(row.get("code", "-"))
+            lines.append("| 账号 %d | %s | %s | %s | %s | %s |" % (
+                account, status, action, points, balance, code))
+        lines.append("")
+        if data.get("status") == "error":
+            lines.append("> ⚠️ 至少一个账号未成功；请在 Actions 日志中检查对应的 HTTP 状态码或接口码。")
+        return "\n".join(lines) + "\n"
+
     lines.append("## WorkBuddy 签到结果")
     lines.append("")
 
