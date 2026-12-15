@@ -110,6 +110,7 @@ def _auth_candidates():
 
 STATUS_PATH = "/billing/meter/checkin-activity-status"
 CHECKIN_PATH = "/billing/meter/daily-checkin"
+CREDITS_PATH = "/billing/meter/get-user-resource"
 HTTP_TIMEOUT = 10
 MAX_RETRY = 1
 VERSION = "2.2.0-ci"
@@ -411,41 +412,117 @@ def _resp_for_detail(body):
     return _slim_resp(body)
 
 
-def _extract_balance(*bodies):
-    """从接口响应中尽力提取「积分余额」（total / balance 类字段）。
+def _number(value):
+    """把接口里的数值/数值字符串转为 float；无效值返回 None。"""
+    if isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
-    不同版本接口返回的余额字段名不统一。**5.6.2+ 返回的是复数 total_credits**，
-    旧脚本只认单数 total_credit，导致 balance 恒为 null —— 本版补齐复数候选名。
-    找不到则返回 None（不影响签到主流程）。
+
+def _extract_credit_balance(body):
+    """按资源包计算当前可用积分余额。
+
+    签到状态接口里的 total_credits 是历史累计签到积分，不是钱包余额。
+    当前余额必须从 billing/meter/get-user-resource 的资源包列表求和。
+    找不到可用的资源包列表时返回 None（不影响签到主流程）。
     """
-    candidates = (
-        "total_credits", "total_credit", "total_credit_balance", "credits",
-        "total_points", "points_balance", "credit_balance", "balance",
-        "remain_credit", "remain_credits", "remain", "score", "integral",
-        "totalCredits", "totalCredit", "pointsBalance", "balanceCredit",
-    )
-    sections = ("", "data", "result", "data.result")
-    for body in bodies:
-        if not isinstance(body, dict):
+    import datetime
+
+    now = datetime.datetime.now()
+
+    def expired(account):
+        value = account.get("ExpiredTime")
+        if value in (None, ""):
+            return False
+        try:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                ts = float(value)
+                if ts > 100000000000:
+                    ts /= 1000.0
+                return ts <= now.timestamp()
+            text = str(value).strip()
+            if text.endswith("Z"):
+                text = text[:-1] + "+00:00"
+            try:
+                dt = datetime.datetime.fromisoformat(text)
+            except ValueError:
+                dt = datetime.datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S")
+            if dt.tzinfo is not None:
+                return dt <= datetime.datetime.now(dt.tzinfo)
+            return dt <= now
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    if not isinstance(body, dict):
+        return None
+    data = body.get("data")
+    if not isinstance(data, dict):
+        return None
+    response = data.get("Response")
+    if not isinstance(response, dict):
+        return None
+    inner = response.get("Data")
+    if not isinstance(inner, dict):
+        return None
+    accounts = inner.get("Accounts")
+    if not isinstance(accounts, list):
+        return None
+
+    total = 0.0
+    found = False
+    for account in accounts:
+        if not isinstance(account, dict):
             continue
-        for sec in sections:
-            node = body
-            for part in sec.split(".") if sec else []:
-                if isinstance(node, dict):
-                    node = node.get(part)
-                else:
-                    node = None
-                    break
-            if not isinstance(node, dict):
-                # 顶层（sec 为空字符串）直接看 body 本身
-                node = body if sec == "" else None
-            if not isinstance(node, dict):
-                continue
-            for k in candidates:
-                v = node.get(k)
-                if isinstance(v, (int, float)):
-                    return v
-    return None
+        monthly = account.get("CapacityType") == 4
+        if ("CycleCapacityRemain" in account or
+                "CycleCapacityRemainPrecise" in account):
+            remain = _number(account.get("CycleCapacityRemainPrecise"))
+            if remain is None:
+                remain = _number(account.get("CycleCapacityRemain"))
+        else:
+            remain = _number(account.get("CapacityRemainPrecise"))
+            if remain is None:
+                remain = _number(account.get("CapacityRemain"))
+        if remain is None:
+            continue
+        found = True
+        remain = max(0.0, remain)
+        if not monthly and (remain <= 0 or expired(account)):
+            continue
+        total += remain
+
+    if not found:
+        return None
+    total = round(total, 2)
+    return int(total) if total.is_integer() else total
+
+
+def fetch_credit_balance(base, token):
+    """查询资源包接口，返回当前可用积分余额；失败时返回 None。"""
+    import datetime
+
+    now = datetime.datetime.now()
+    fmt = "%Y-%m-%d %H:%M:%S"
+    payload = {
+        "PageNumber": 1,
+        "PageSize": 100,
+        "ProductCode": "p_tcaca",
+        "Status": [0, 3],
+        "PackageEndTimeRangeBegin": now.strftime(fmt),
+        "PackageEndTimeRangeEnd": (now + datetime.timedelta(days=36500)).strftime(fmt),
+    }
+    try:
+        http_code, body = api_call(base, CREDITS_PATH, token, payload)
+    except Exception:
+        return None
+    if not 200 <= http_code < 300 or not isinstance(body, dict):
+        return None
+    if str(body.get("code", "")) not in ("", "0", "200"):
+        return None
+    return _extract_credit_balance(body)
 
 
 # ---------------- 失败推送（微信） ----------------
@@ -712,6 +789,14 @@ def run(check_only):
     result["detail"]["domain"] = domain
     base = "https://%s/v2" % domain
 
+    def refresh_balance():
+        """更新真正的可用积分余额（资源包接口失败时不阻断签到）。"""
+        balance = fetch_credit_balance(base, token)
+        if balance is not None:
+            result["balance"] = balance
+            result["detail"]["balance"] = balance
+        return balance
+
     attempt = 0
     last_err = None
     while attempt <= MAX_RETRY:
@@ -721,9 +806,6 @@ def run(check_only):
             st_code, st_body = api_call(base, STATUS_PATH, token)
             result["detail"]["status_http"] = st_code
             result["detail"]["status_resp"] = _resp_for_detail(st_body)
-            # 从状态响应中提前提取积分余额（领取分支会用领取响应再覆盖一次）
-            result["balance"] = _extract_balance(st_body)
-            result["detail"]["balance"] = result["balance"]
 
             # 判断是否已签到：兼容多种返回形态
             today_signed = False
@@ -736,6 +818,7 @@ def run(check_only):
                     today_signed = True
 
             if check_only:
+                refresh_balance()
                 bal_txt = ("，当前积分余额 %s" % result["balance"]) if result.get("balance") is not None else ""
                 result.update(
                     status="ok",
@@ -746,6 +829,7 @@ def run(check_only):
                 return result
 
             if today_signed:
+                refresh_balance()
                 bal_txt = ("，当前积分余额 %s" % result["balance"]) if result.get("balance") is not None else ""
                 result.update(status="ok", action="skip_already_signed",
                               msg="今日已签到，无需重复领取" + bal_txt)
@@ -762,8 +846,10 @@ def run(check_only):
                 data = ck_body.get("data") if isinstance(ck_body.get("data"), dict) else {}
                 # 已签/重复提示（幂等保护）
                 if code == "10001" or "已签到" in msg or "今天已签到" in msg:
+                    refresh_balance()
+                    bal_txt = ("，当前积分余额 %s" % result["balance"]) if result.get("balance") is not None else ""
                     result.update(status="ok", action="skip_already_signed",
-                                  msg="今日已签到（接口返回 code=10001）")
+                                  msg="今日已签到（接口返回 code=10001）" + bal_txt)
                     return result
                 # 领取成功判定：HTTP 2xx 且业务码为成功（兼容无 code / code=0 / code=200）
                 success_code = code in ("", "0", "200")
@@ -771,11 +857,7 @@ def run(check_only):
                     credit = (ck_body.get("credit") or data.get("credit")
                               or data.get("daily_credit") or data.get("today_credit"))
                     streak = ck_body.get("streak_days") or data.get("streak_days")
-                    # 领取响应若带回余额则覆盖状态响应中的值
-                    bbal = _extract_balance(ck_body)
-                    if bbal is not None:
-                        result["balance"] = bbal
-                        result["detail"]["balance"] = bbal
+                    refresh_balance()
                     bal_txt = ("，当前积分余额 %s" % result["balance"]) if result.get("balance") is not None else ""
                     result.update(status="ok", action="clicked",
                                   points=credit,

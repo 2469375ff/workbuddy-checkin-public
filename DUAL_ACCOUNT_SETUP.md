@@ -34,3 +34,5 @@ python scripts/sync_exported_accounts_to_github.py --file "C:\安全位置\workb
 首次手动运行时使用 `check_only`，确认两个账号都返回状态查询成功；之后再手动运行一次正式签到。运行摘要只显示账号序号、签到状态、积分数值和接口码，不包含账号名、令牌、原始接口响应或异常文本。
 
 若 refresh token 过期，需要在本机从插件重新导出这两个账号，再运行同步脚本覆盖对应 Secrets。GitHub Secrets 不会合并账号积分：两个账号仍是独立余额。
+
+摘要中的“余额”指资源包接口返回的当前可用积分总和；签到状态接口的 `total_credits` 是历史累计签到积分，不代表钱包余额。

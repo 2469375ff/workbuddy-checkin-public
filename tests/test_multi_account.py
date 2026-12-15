@@ -15,6 +15,7 @@ if SCRIPT_DIR not in sys.path:
 
 import workbuddy_checkin_multi as multi
 import sync_exported_accounts_to_github as sync_secrets
+import workbuddy_checkin as checkin
 from summarize_result import build_summary
 
 
@@ -100,6 +101,66 @@ class MultiAccountTests(unittest.TestCase):
         self.assertIn("账号 1", output)
         self.assertIn("账号 2", output)
         self.assertNotIn("must-not-appear", output)
+
+    def test_checkin_total_credits_is_not_wallet_balance(self):
+        response = {
+            "data": {
+                "today_checked_in": True,
+                "total_credits": 6700,
+                "daily_credit": 100,
+            }
+        }
+        self.assertIsNone(checkin._extract_credit_balance(response))
+
+    def test_wallet_balance_sums_current_resource_packages(self):
+        response = {
+            "code": 0,
+            "data": {
+                "Response": {
+                    "Data": {
+                        "Accounts": [
+                            {
+                                "CapacityType": 1,
+                                "CapacityRemain": 100,
+                                "CapacityRemainPrecise": "100.5",
+                                "ExpiredTime": "2099-01-01 00:00:00",
+                            },
+                            {
+                                "CapacityType": 4,
+                                "CycleCapacityRemain": 500,
+                                "CycleCapacityRemainPrecise": "500",
+                            },
+                            {"CapacityType": 1, "CapacityRemain": 0},
+                            {
+                                "CapacityType": 1,
+                                "CapacityRemain": 50,
+                                "ExpiredTime": "2000-01-01 00:00:00",
+                            },
+                        ]
+                    }
+                }
+            },
+        }
+        self.assertEqual(checkin._extract_credit_balance(response), 600.5)
+
+    def test_fetch_credit_balance_uses_resource_endpoint(self):
+        payload = {
+            "data": {
+                "Response": {
+                    "Data": {
+                        "Accounts": [
+                            {"CapacityType": 1, "CapacityRemain": 2701.41}
+                        ]
+                    }
+                }
+            }
+        }
+        with patch.object(checkin, "api_call", return_value=(200, {"code": 0, **payload})) as call:
+            balance = checkin.fetch_credit_balance("https://www.workbuddy.cn/v2", "synthetic-token")
+        self.assertEqual(balance, 2701.41)
+        args = call.call_args[0]
+        self.assertEqual(args[1], "/billing/meter/get-user-resource")
+        self.assertEqual(args[3]["ProductCode"], "p_tcaca")
 
     def test_exported_account_secrets_are_validated_without_output(self):
         document = {
