@@ -4,8 +4,8 @@ name: WorkBuddy 每日自动签到
 #  WorkBuddy「Buddy 加油站」每日签到 · GitHub Actions 版
 #  原理：从仓库 Secrets 读取凭据，直接调用官方签到接口
 #       （接口直签，无需 GUI，无需本机常驻）
-#  两个账号各用一个长效令牌 Secret：
-#    WB_ACCOUNT_1_REFRESH_TOKEN / WB_ACCOUNT_2_REFRESH_TOKEN
+#  两个账号各用一个访问令牌 Secret（由本机定时从 DSH 凭据库同步）：
+#    WB_ACCOUNT_1_ACCESS_TOKEN / WB_ACCOUNT_2_ACCESS_TOKEN
 #  凭据只在签到步骤注入，绝不写入仓库文件或日志。
 # ─────────────────────────────────────────────────────────────
 
@@ -47,14 +47,14 @@ jobs:
       - name: 检查凭据是否已配置
         id: guard
         env:
-          WB_ACCOUNT_1_REFRESH_TOKEN: ${{ secrets.WB_ACCOUNT_1_REFRESH_TOKEN }}
-          WB_ACCOUNT_2_REFRESH_TOKEN: ${{ secrets.WB_ACCOUNT_2_REFRESH_TOKEN }}
+          WB_ACCOUNT_1_ACCESS_TOKEN: ${{ secrets.WB_ACCOUNT_1_ACCESS_TOKEN }}
+          WB_ACCOUNT_2_ACCESS_TOKEN: ${{ secrets.WB_ACCOUNT_2_ACCESS_TOKEN }}
         run: |
           missing=0
           for n in 1 2; do
-            var="WB_ACCOUNT_${n}_REFRESH_TOKEN"
+            var="WB_ACCOUNT_${n}_ACCESS_TOKEN"
             if [ -z "${!var}" ]; then
-              echo "::error::缺少 $var。请配置两个账号各自的长效令牌 Secret。"
+              echo "::error::缺少 $var。请配置两个账号各自的访问令牌 Secret。"
               missing=1
             else
               echo "✓ 账号 $n 凭据已配置（内容不外显）"
@@ -83,9 +83,9 @@ jobs:
       - name: 执行签到
         id: checkin
         env:
-          WB_ACCOUNT_1_REFRESH_TOKEN: ${{ secrets.WB_ACCOUNT_1_REFRESH_TOKEN }}
+          WB_ACCOUNT_1_ACCESS_TOKEN: ${{ secrets.WB_ACCOUNT_1_ACCESS_TOKEN }}
           WB_ACCOUNT_1_DOMAIN: ${{ secrets.WB_ACCOUNT_1_DOMAIN }}
-          WB_ACCOUNT_2_REFRESH_TOKEN: ${{ secrets.WB_ACCOUNT_2_REFRESH_TOKEN }}
+          WB_ACCOUNT_2_ACCESS_TOKEN: ${{ secrets.WB_ACCOUNT_2_ACCESS_TOKEN }}
           WB_ACCOUNT_2_DOMAIN: ${{ secrets.WB_ACCOUNT_2_DOMAIN }}
         # 手动触发且勾选「仅查询」时不执行领取
         run: |
